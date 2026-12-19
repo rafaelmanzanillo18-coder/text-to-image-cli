@@ -37,7 +37,7 @@ import urllib.request
 from pathlib import Path
 
 API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-DEFAULT_MODEL = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
+DEFAULT_MODEL = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-nano-banana-2.1")
 CF_API_BASE = "https://api.cloudflare.com/client/v4"
 CF_DEFAULT_MODEL = os.environ.get("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
 PROVIDERS = ("cloudflare", "gemini")
@@ -53,7 +53,7 @@ GeminiError = ImageGenError  # old name, kept for compatibility
 
 
 def build_request(prompt: str, aspect_ratio: str | None = None) -> dict:
-    """Build the generateContent request body for an image-only response."""
+    """Build the generateContent request body asking for text and image output."""
     config: dict = {"responseModalities": ["TEXT", "IMAGE"]}
     if aspect_ratio:
         config["imageConfig"] = {"aspectRatio": aspect_ratio}
@@ -116,15 +116,19 @@ def sniff_mime(data: bytes) -> str:
 
 
 def call_cloudflare(prompt: str, model: str, account_id: str, api_token: str | None,
-                    timeout: float = 120) -> list[tuple[bytes, str]]:
+                    timeout: float = 120, steps: int | None = None) -> list[tuple[bytes, str]]:
     """Run a Workers AI text-to-image model and return [(image_bytes, mime_type)].
 
     FLUX models reply with JSON holding a base64 image; Stable Diffusion models
-    reply with the raw image bytes. Both are handled.
+    reply with the raw image bytes. Both are handled. ``steps`` is sent as the
+    model's ``steps`` input (FLUX.1 schnell accepts 1 to 8, default 4).
     """
     headers = {"Authorization": f"Bearer {api_token}"} if api_token else {}
     url = f"{CF_API_BASE}/accounts/{account_id}/ai/run/{model}"
-    ctype, raw = post_json(url, {"prompt": prompt}, headers, timeout)
+    body: dict = {"prompt": prompt}
+    if steps is not None:
+        body["steps"] = steps
+    ctype, raw = post_json(url, body, headers, timeout)
     if ctype.startswith("image/"):
         return [(raw, ctype.split(";")[0])]
     reply = parse_json(raw)
@@ -182,15 +186,21 @@ def output_paths(out: Path, count: int, mime: str) -> list[Path]:
 
 def generate(prompt: str, out: Path, model: str | None = None,
              aspect_ratio: str | None = None, api_key: str | None = None,
-             provider: str = DEFAULT_PROVIDER, account_id: str | None = None) -> list[Path]:
+             provider: str = DEFAULT_PROVIDER, account_id: str | None = None,
+             steps: int | None = None) -> list[Path]:
     """Generate image(s) for the prompt, write them, and return the saved paths."""
+    if not prompt.strip():
+        raise ImageGenError("The prompt is empty; describe the image you want.")
     if provider == "cloudflare":
         if aspect_ratio:
             raise ImageGenError("--aspect-ratio is only supported with the gemini provider.")
         if not account_id:
             raise ImageGenError("Set CLOUDFLARE_ACCOUNT_ID (or pass --account-id) for Cloudflare.")
-        images = call_cloudflare(prompt, model or CF_DEFAULT_MODEL, account_id, api_key)
+        images = call_cloudflare(prompt, model or CF_DEFAULT_MODEL, account_id, api_key,
+                                 steps=steps)
     else:
+        if steps is not None:
+            raise ImageGenError("--steps is only supported with the cloudflare provider.")
         response = call_gemini(build_request(prompt, aspect_ratio), model or DEFAULT_MODEL,
                                api_key)
         images, texts = extract_images(response)
@@ -217,6 +227,17 @@ def save_images(images: list[tuple[bytes, str]], out: Path) -> list[Path]:
     return saved
 
 
+def positive_int(value: str) -> int:
+    """argparse type for a whole number of at least 1."""
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be a whole number of 1 or more, not {value!r}")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Generate an image with Cloudflare Workers AI (free) or the Gemini API.")
@@ -232,6 +253,10 @@ def main(argv: list[str] | None = None) -> int:
                              f"{DEFAULT_MODEL} for gemini)")
     parser.add_argument("-a", "--aspect-ratio", choices=ASPECT_RATIOS,
                         help="aspect ratio of the image, such as 16:9 (gemini only)")
+    parser.add_argument("-s", "--steps", type=positive_int,
+                        help="diffusion steps (cloudflare only; FLUX.1 schnell takes 1-8, "
+                             "default 4). More steps can improve quality but use more of "
+                             "the free allowance")
     parser.add_argument("--account-id", default=os.environ.get("CLOUDFLARE_ACCOUNT_ID"),
                         help="Cloudflare account ID (default: $CLOUDFLARE_ACCOUNT_ID)")
     args = parser.parse_args(argv)
@@ -246,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
     try:
         paths = generate(args.prompt, Path(args.out), args.model, args.aspect_ratio, api_key,
-                         args.provider, args.account_id)
+                         args.provider, args.account_id, args.steps)
     except (ImageGenError, OSError) as err:  # URLError and TimeoutError are OSErrors
         print(f"Error: {err}", file=sys.stderr)
         return 1

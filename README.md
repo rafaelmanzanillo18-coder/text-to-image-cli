@@ -9,7 +9,7 @@ It supports two providers:
 | Provider | Cost | Notes |
 |---|---|---|
 | `cloudflare` (default) | Free daily allowance | Cloudflare Workers AI, FLUX.1 schnell by default |
-| `gemini` | Paid credits | Google Gemini API, supports aspect ratios |
+| `gemini` | Paid credits | Google Gemini API (`gemini-nano-banana-2.1` by default), supports aspect ratios |
 
 Only the Python standard library is used, so there is nothing to install. Requires Python 3.9+.
 
@@ -43,6 +43,7 @@ python generate_image.py "a mountain lake at dawn" --provider gemini -a 16:9 -o 
 | `-p`, `--provider` | `cloudflare` (default) or `gemini`, or set `IMAGE_PROVIDER` |
 | `-m`, `--model` | Override the model, or set `CLOUDFLARE_IMAGE_MODEL` / `GEMINI_IMAGE_MODEL` |
 | `-a`, `--aspect-ratio` | e.g. `1:1`, `16:9`, `9:16` (Gemini only) |
+| `-s`, `--steps` | Diffusion steps (Cloudflare only). FLUX.1 schnell takes 1 to 8, default 4; more steps can improve quality but use more of the free allowance |
 | `--account-id` | Cloudflare account ID (default `CLOUDFLARE_ACCOUNT_ID`) |
 
 If a response contains several images, they are saved as `out-1.png`, `out-2.png`, and so on.

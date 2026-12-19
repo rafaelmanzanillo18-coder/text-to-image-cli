@@ -54,7 +54,7 @@ class GenerateImageTests(unittest.TestCase):
             self.assertEqual(paths[0].read_bytes(), PNG)
             req = urlopen.call_args[0][0]
             self.assertEqual(req.get_header("X-goog-api-key"), "k123")
-            self.assertIn("gemini-2.5-flash-image:generateContent", req.full_url)
+            self.assertIn("gemini-nano-banana-2.1:generateContent", req.full_url)
 
     def test_several_images_get_numbered(self):
         with TemporaryDirectory() as tmp, mock.patch(
@@ -133,6 +133,31 @@ class GenerateImageTests(unittest.TestCase):
             self.assertEqual(generate_image.main(["a cat", "-o", str(Path(tmp) / "cat.png")]), 0)
             self.assertIn("api.cloudflare.com", urlopen.call_args[0][0].full_url)
             self.assertTrue((Path(tmp) / "cat.jpg").exists())
+
+    def test_cloudflare_sends_steps(self):
+        payload = {"success": True, "result": {"image": base64.b64encode(PNG).decode()}}
+        with TemporaryDirectory() as tmp, mock.patch(
+            "urllib.request.urlopen", return_value=FakeResponse(payload)
+        ) as urlopen:
+            generate_image.generate("a cat", Path(tmp) / "cat.png", provider="cloudflare",
+                                    account_id="acc1", steps=8)
+            self.assertEqual(json.loads(urlopen.call_args[0][0].data),
+                             {"prompt": "a cat", "steps": 8})
+
+    def test_steps_only_for_cloudflare_and_must_be_positive(self):
+        with self.assertRaisesRegex(generate_image.ImageGenError, "steps"):
+            generate_image.generate("x", Path("o.png"), provider="gemini", steps=4)
+        for bad in ("0", "-2", "four"):
+            with self.subTest(bad=bad), mock.patch("sys.stderr"), \
+                    self.assertRaises(SystemExit):
+                generate_image.main(["x", "--steps", bad])
+
+    def test_empty_prompt_is_rejected_before_any_request(self):
+        with mock.patch("urllib.request.urlopen") as urlopen, mock.patch("sys.stderr"):
+            for prompt in ("", "   "):
+                with self.subTest(prompt=prompt):
+                    self.assertEqual(generate_image.main([prompt, "--account-id", "a"]), 1)
+            urlopen.assert_not_called()
 
     def test_cloudflare_needs_account_and_no_aspect_ratio(self):
         with self.assertRaisesRegex(generate_image.ImageGenError, "CLOUDFLARE_ACCOUNT_ID"):
