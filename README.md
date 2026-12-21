@@ -90,3 +90,7 @@ python -m unittest -v
 ```
 
 They also run automatically on every push and pull request through GitHub Actions, on Python 3.9, 3.11 and 3.13.
+
+## Project notes
+
+The history, design decisions, tests, mistakes and lessons learned are in [docs/PROJECT_NOTES.md](docs/PROJECT_NOTES.md), with a system diagram of how the tool works.

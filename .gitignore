@@ -4,3 +4,5 @@ __pycache__/
 *.jpg
 *.jpeg
 *.webp
+# Diagrams in docs/ are part of the project; generated images are not.
+!docs/*.png
